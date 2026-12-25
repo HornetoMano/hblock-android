@@ -92,6 +92,8 @@ public class HBlockVpnService extends VpnService {
     public static volatile long blockedQueries = 0;
     public static volatile String lastBlockedDomain = "";
     public static volatile String lastError = "";
+    /** Etapa atual/última da ativação (diagnóstico, persistido). */
+    public static volatile String startStage = "";
     /** Diagnóstico do upstream em uso (mostrado na tela). */
     public static volatile String upstreamInUse = "";
     public static volatile String lastUpstreamStatus = "—";
@@ -133,6 +135,7 @@ public class HBlockVpnService extends VpnService {
             underlyingFromActivity = extra == null
                     ? null : new ArrayList<>(java.util.Arrays.asList(extra));
         }
+        setStartStage("serviço iniciado");
         setLastError("");
         stopping = false;
         starting = true;
@@ -157,9 +160,21 @@ public class HBlockVpnService extends VpnService {
      * a tela ainda mostra o que houve em vez de um "não ativa" mudo.
      */
     private void setLastError(String error) {
-        lastError = error == null ? "" : error;
+        String composed = error == null ? "" : error;
+        if (!composed.isEmpty() && !startStage.isEmpty()) {
+            composed += " [etapa: " + startStage + "]";
+        }
+        lastError = composed;
         try {
             BlocklistStore.saveLastError(this, lastError);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void setStartStage(String stage) {
+        startStage = stage == null ? "" : stage;
+        try {
+            BlocklistStore.saveLastStage(this, startStage);
         } catch (Exception ignored) {
         }
     }
@@ -182,6 +197,7 @@ public class HBlockVpnService extends VpnService {
                         : captureUnderlyingDns(this);
                 upstreamCandidates = buildCandidates(underlying);
                 upstreamInUse = join(upstreamCandidates);
+                setStartStage("carregando a lista do hBlock");
                 int loaded = BlocklistStore.ensureLoaded(this);
                 if (generation != startGeneration) {
                     return; // um STOP chegou durante a carga: desiste
@@ -192,6 +208,8 @@ public class HBlockVpnService extends VpnService {
                     stopSelf();
                     return;
                 }
+                setStartStage("lista carregada (" + loaded
+                        + " domínios), abrindo o túnel VPN");
                 if (!establishTunnel()) {
                     setLastError("Não foi possível abrir o túnel VPN "
                             + "(permissão da VPN revogada? toque em Ativar de novo "
@@ -209,6 +227,7 @@ public class HBlockVpnService extends VpnService {
                 upstreamFail = 0;
                 lastUpstreamStatus = "—";
                 lastBlockedDomain = "";
+                setStartStage("túnel aberto, aguardando o primeiro pacote");
                 workers = Executors.newCachedThreadPool();
                 running = true;
                 loopThread = new Thread(this::packetLoop, "hblock-tun");
@@ -261,13 +280,31 @@ public class HBlockVpnService extends VpnService {
 
     /** Loop principal: lê pacotes IP do túnel e despacha os DNS. */
     private void packetLoop() {
-        FileInputStream in = new FileInputStream(tunFd.getFileDescriptor());
-        byte[] buffer = new byte[32767];
+        FileInputStream in = null;
+        boolean readAnyPacket = false;
         try {
+            // Dentro do try: se abrir o stream de leitura falhar, isso
+            // tambem vira erro visivel (antes a thread morria em silencio
+            // com o tunel aberto e o status preso em "ativo"/"parado").
+            in = new FileInputStream(tunFd.getFileDescriptor());
+            byte[] buffer = new byte[32767];
             while (!stopping) {
                 int len = in.read(buffer);
                 if (len <= 0) {
+                    // Caminho silencioso classico: Ativando... -> parado
+                    // sem erro nenhum. Agora vira diagnostico explicito.
+                    if (!stopping) {
+                        setLastError("A leitura do túnel terminou logo ao "
+                                + "iniciar (retorno " + len + "). Feche e "
+                                + "abra o app, desligue outras VPNs e toque "
+                                + "em Ativar de novo; se repetir, copie este "
+                                + "texto.");
+                    }
                     break;
+                }
+                if (!readAnyPacket) {
+                    readAnyPacket = true;
+                    setStartStage("túnel lendo pacotes");
                 }
                 try {
                     IpPacket.UdpPacket packet = IpPacket.parseUdp(buffer, len);
@@ -289,19 +326,27 @@ public class HBlockVpnService extends VpnService {
                     }
                 }
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             if (!stopping) {
-                setLastError("Túnel encerrado: " + e.getMessage());
+                setLastError("Túnel encerrado: " + e);
             }
         } finally {
-            try {
-                in.close();
-            } catch (IOException ignored) {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                }
             }
             if (!stopping) {
                 // Saída inesperada do loop: derruba o túnel (o Android tira
                 // 10.10.10.2 do DNS do sistema e a internet volta ao normal)
-                // em vez de deixar um DNS morto configurado.
+                // em vez de deixar um DNS morto configurado. E garante um
+                // erro visivel mesmo em caminhos que nao lancaram excecao.
+                if (lastError.isEmpty()) {
+                    setLastError("O túnel foi encerrado inesperadamente "
+                            + "durante a ativação. Toque em Ativar de novo; "
+                            + "se repetir, copie este texto.");
+                }
                 stopTunnelQuietly();
                 stopSelf();
             }
@@ -695,6 +740,13 @@ public class HBlockVpnService extends VpnService {
 
     @Override
     public void onRevoke() {
+        // O sistema revogando a VPN (outra VPN assumiu, revogacao manual,
+        // politica do aparelho) era um caminho silencioso para "parado".
+        if (!stopping) {
+            setLastError("A VPN foi revogada pelo sistema (outra VPN ativa "
+                    + "ou revogação nas configurações). Desligue as outras "
+                    + "VPNs e toque em Ativar de novo.");
+        }
         stopTunnel();
         stopSelf();
         super.onRevoke();
@@ -702,6 +754,15 @@ public class HBlockVpnService extends VpnService {
 
     @Override
     public void onDestroy() {
+        // Encerramento pelo sistema no meio da ativacao, sem ter passado
+        // por stopTunnel(): registra o motivo em vez de sumir em silencio.
+        // Paradas intencionais passam por stopTunnel() antes (stopping=true).
+        if (!stopping && (running || startingUp) && lastError.isEmpty()) {
+            setLastError("O serviço de VPN foi encerrado pelo sistema "
+                    + "durante a ativação. Toque em Ativar de novo; se "
+                    + "repetir, copie este texto (e confira o botão de "
+                    + "bateria em segundo plano).");
+        }
         stopTunnel();
         super.onDestroy();
     }

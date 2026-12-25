@@ -48,6 +48,7 @@ public final class BlocklistStore {
     public static final String KEY_UPSTREAM = "upstream_dns";
     public static final String KEY_THEME_MODE = "ui_theme_mode";
     public static final String KEY_LAST_ERROR = "last_error";
+    public static final String KEY_LAST_STAGE = "last_start_stage";
     public static final String DEFAULT_UPSTREAM = "1.1.1.1";
     public static final String FALLBACK_UPSTREAM = "8.8.8.8";
 
@@ -174,6 +175,17 @@ public final class BlocklistStore {
 
     public static String savedLastError(Context ctx) {
         String v = prefs(ctx).getString(KEY_LAST_ERROR, "");
+        return v == null ? "" : v;
+    }
+
+    /** Etapa da última tentativa de ativação (diagnóstico, persistido). */
+    public static void saveLastStage(Context ctx, String stage) {
+        prefs(ctx).edit().putString(KEY_LAST_STAGE, stage == null ? "" : stage)
+                .apply();
+    }
+
+    public static String savedLastStage(Context ctx) {
+        String v = prefs(ctx).getString(KEY_LAST_STAGE, "");
         return v == null ? "" : v;
     }
 

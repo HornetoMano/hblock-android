@@ -92,6 +92,10 @@ public class MainActivity extends AppCompatActivity {
             HBlockVpnService.lastError =
                     BlocklistStore.savedLastError(this);
         }
+        if (HBlockVpnService.startStage.isEmpty()) {
+            HBlockVpnService.startStage =
+                    BlocklistStore.savedLastStage(this);
+        }
 
         statusText = findViewById(R.id.statusText);
         versionText = findViewById(R.id.versionText);
@@ -553,9 +557,13 @@ public class MainActivity extends AppCompatActivity {
                             (int) Math.min(Integer.MAX_VALUE,
                                     HBlockVpnService.upstreamFail)) + ")");
         } else {
-            diagnosticText.setText(
-                    "Ao ativar, o DNS da sua rede atual é usado primeiro "
-                            + "para repassar os domínios liberados.");
+            String stage = HBlockVpnService.startStage;
+            diagnosticText.setText(stage.isEmpty()
+                    ? "Ao ativar, o DNS da sua rede atual é usado primeiro "
+                            + "para repassar os domínios liberados."
+                    : "Último registro da ativação: etapa \"" + stage + "\". "
+                            + "Se aparecer parado sem erro acima, copie "
+                            + "este texto ao reportar o problema.");
         }
 
         if (!HBlockVpnService.lastError.isEmpty()) {

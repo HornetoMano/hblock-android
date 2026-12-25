@@ -66,8 +66,10 @@ Não há coleta, analytics nem servidor intermediário.
   (toolbar, cards, botões e campos do Material Components, cores dinâmicas
   do sistema no Android 12+).
 - **Não ativa / cai sozinho:** a tela agora mostra `◌ Ativando…` enquanto o
-  túnel sobe e guarda o último erro de ativação em vermelho (sobrevive ao
-  fechamento do app — copie esse texto se for reportar). Em muitas ROMs
+  túnel sobe e guarda o último erro de ativação em vermelho, com a **etapa**
+  em que falhou (serviço iniciado → carregando a lista → abrindo o túnel →
+  lendo pacotes; o último registro também fica na linha de diagnóstico).
+  Sobrevive ao fechamento do app — copie esse texto se for reportar. Em muitas ROMs
   (Xiaomi, Samsung…) a causa é a otimização de bateria matando o serviço:
   use o botão **Bateria: permitir em segundo plano**. Confira também se
   outra VPN/"sempre ativa" não está configurada nas configurações do Android.
