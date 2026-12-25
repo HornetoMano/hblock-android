@@ -172,6 +172,30 @@ public final class DnsPacket {
         return resp;
     }
 
+    /** Monta uma consulta DNS mínima para {@code name} (um label por ponto, sem compression), tipo {@code type}. */
+    public static byte[] buildQuery(int id, String name, int type) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write(id >> 8);
+        out.write(id & 0xFF);
+        out.write(0x01); // flags: RD
+        out.write(0x00);
+        out.write(0);    // QDCOUNT = 1
+        out.write(0); out.write(0); // ANCOUNT
+        out.write(0); out.write(0); // NSCOUNT
+        out.write(0); out.write(0); // ARCOUNT
+        for (String label : name.split("\\.")) {
+            out.write(label.length());
+            for (int i = 0; i < label.length(); i++) {
+                out.write(label.charAt(i));
+            }
+        }
+        out.write(0); // null
+        out.write(type >> 8);
+        out.write(type & 0xFF);
+        out.write(0); out.write(0x01); // class IN
+        return out.toByteArray();
+    }
+
     static int u16(byte[] b, int off) {
         return ((b[off] & 0xFF) << 8) | (b[off + 1] & 0xFF);
     }

@@ -465,6 +465,41 @@ public class HBlockVpnService extends VpnService {
         return sb.toString();
     }
 
+    /** IP/domínio de teste do botão "Testar conectividade do DNS". */
+    public static final String PROBE_DOMAIN = "example.com";
+
+    /**
+     * Envia uma consulta DNS real para {@code server} e devolve o resultado:
+     * "OK" (respondeu), "timeout" ou "falhou (<mensagem>)".
+     */
+    public static String probeDns(String server, int timeoutMs) {
+        if (server == null || server.trim().isEmpty()) {
+            return "nenhum servidor configurado";
+        }
+        byte[] query = DnsPacket.buildQuery(0x1234, PROBE_DOMAIN,
+                DnsPacket.TYPE_A);
+        try {
+            DatagramSocket socket = new DatagramSocket();
+            try {
+                socket.setSoTimeout(timeoutMs);
+                socket.connect(InetAddress.getByName(server), 53);
+                socket.send(new DatagramPacket(query, query.length));
+                byte[] buf = new byte[512];
+                DatagramPacket resp = new DatagramPacket(buf, buf.length);
+                try {
+                    socket.receive(resp);
+                } catch (java.net.SocketTimeoutException e) {
+                    return "timeout (" + timeoutMs + " ms)";
+                }
+                return "OK (resposta " + resp.getLength() + " bytes)";
+            } finally {
+                socket.close();
+            }
+        } catch (Exception e) {
+            return "falhou: " + e.getMessage();
+        }
+    }
+
     /**
      * Lê os servidores DNS da rede ativa <b>atual</b>. Deve ser chamado
      * quando a nossa VPN ainda não está no ar (senão o DNS ativo é o

@@ -66,6 +66,7 @@ public class MainActivity extends AppCompatActivity {
     private Button updateButton;
     private Button themeButton;
     private Button batteryButton;
+    private Button testDnsButton;
     private EditText upstreamEdit;
     private EditText allowEdit;
 
@@ -110,6 +111,7 @@ public class MainActivity extends AppCompatActivity {
         updateButton = findViewById(R.id.updateButton);
         themeButton = findViewById(R.id.themeButton);
         batteryButton = findViewById(R.id.batteryButton);
+        testDnsButton = findViewById(R.id.testDnsButton);
         upstreamEdit = findViewById(R.id.upstreamEdit);
         allowEdit = findViewById(R.id.allowEdit);
         Button allowButton = findViewById(R.id.allowButton);
@@ -122,6 +124,7 @@ public class MainActivity extends AppCompatActivity {
         updateButton.setOnClickListener(v -> checkForUpdate());
         themeButton.setOnClickListener(v -> cycleThemeMode());
         batteryButton.setOnClickListener(v -> openBatterySettings());
+        testDnsButton.setOnClickListener(v -> testDns());
         allowButton.setOnClickListener(v -> addAllowlist());
         clearAllowButton.setOnClickListener(v -> clearAllowlist());
 
@@ -262,6 +265,34 @@ public class MainActivity extends AppCompatActivity {
             default:
                 return "Sistema";
         }
+    }
+
+    /** Testa um DNS real: envia uma consulta para o primeiro upstream. */
+    private void testDns() {
+        String server;
+        if (HBlockVpnService.upstreamInUse != null
+                && !HBlockVpnService.upstreamInUse.isEmpty()) {
+            String[] cands = HBlockVpnService.upstreamInUse
+                    .split(",\\s*");
+            server = cands.length > 0 ? cands[0] : null;
+        } else {
+            server = upstreamEdit.getText().toString().trim();
+        }
+        if (server == null || server.isEmpty()) {
+            server = BlocklistStore.DEFAULT_UPSTREAM;
+        }
+        diagnosticText.setText("Testando DNS " + server + " com consulta para "
+                + HBlockVpnService.PROBE_DOMAIN + "…");
+        Toast.makeText(this, "Enviando consulta DNS para " + server,
+                Toast.LENGTH_SHORT).show();
+        final String srv = server;
+        new Thread(() -> {
+            final String result = HBlockVpnService.probeDns(srv, 2500);
+            runOnUiThread(() -> {
+                diagnosticText.setText("Teste de DNS para " + srv + ": "
+                        + result);
+            });
+        }).start();
     }
 
     /**

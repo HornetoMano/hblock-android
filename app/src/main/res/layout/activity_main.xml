@@ -249,6 +249,14 @@
                         app:icon="@drawable/ic_theme" />
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/testDnsButton"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Testar conectividade do DNS" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/batteryButton"
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="match_parent"
