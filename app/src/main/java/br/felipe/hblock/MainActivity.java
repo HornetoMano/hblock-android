@@ -546,16 +546,27 @@ public class MainActivity extends AppCompatActivity {
                 : "Último domínio bloqueado: " + HBlockVpnService.lastBlockedDomain);
 
         if (running || startingUp) {
+            String status = HBlockVpnService.lastUpstreamStatus;
             diagnosticText.setText("Upstream: "
                     + (HBlockVpnService.upstreamInUse.isEmpty()
                             ? "…" : HBlockVpnService.upstreamInUse)
                     + "\nÚltima consulta liberada: "
-                    + HBlockVpnService.lastUpstreamStatus
+                    + (status.isEmpty()
+                            ? "—" : status)
                     + " (OK " + formatNumber((int) Math.min(Integer.MAX_VALUE,
                             HBlockVpnService.upstreamOk))
                     + " • falhas " + formatNumber(
                             (int) Math.min(Integer.MAX_VALUE,
                                     HBlockVpnService.upstreamFail)) + ")");
+            if (HBlockVpnService.upstreamFail > 0
+                    && HBlockVpnService.upstreamOk == 0
+                    && status.contains("falhou em todos")) {
+                diagnosticText.append("\nAviso: nenhum DNS respondeu para "
+                        + "consultas de domínios liberados. Verifique: (1) "
+                        + "conexão com a internet; (2) o DNS privado do "
+                        + "Android desligado; (3) outros apps com resolvedor "
+                        + "próprio contornam esse filtro.");
+            }
         } else {
             String stage = HBlockVpnService.startStage;
             diagnosticText.setText(stage.isEmpty()

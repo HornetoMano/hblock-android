@@ -102,11 +102,14 @@ Não há coleta, analytics nem servidor intermediário.
   **Bateria: permitir em segundo plano** no app (tira o app da otimização de
   bateria, que em várias ROMs encerra o serviço).
 - **Sem internet após ativar:** olhe a linha de diagnóstico na tela
-  ("Última consulta liberada"): se mostrar `falhou em todos`, a rede não
-  está alcançando nenhum upstream (Wi-Fi escolar/corporativo restrito) —
-  troque o DNS upstream na tela (ex.: `8.8.8.8`) ou desligue o bloqueio
-  nessas redes. Se o túnel cair por dentro, o serviço o derruba de vez
-  (a internet volta ao normal em vez de ficar com um DNS morto).
+  (`Upstream: …` + `Última consulta liberada: …`). Se mostrar
+  `falhou em todos (…)` com `OK 0 • falhas N > 0`, nenhum DNS respondeu
+  para consultas de domínios liberados — causa comum: rede sem acesso à
+  internet, ou rede que bloqueia/sequestra os DNS (o app tenta o DNS da
+  rede primeiro). Troque o DNS upstream na tela (ex.: `8.8.8.8`) ou
+  desligue o bloqueio nessas redes. Se o túnel cair por dentro, o serviço
+  o derruba de vez (a internet volta ao normal em vez de ficar com um
+  DNS morto).
 
 ## Arquitetura
 
