@@ -1,0 +1,1 @@
+# Release sem minify por enquanto; regras futuras entram aqui.

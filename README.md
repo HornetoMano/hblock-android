@@ -1,0 +1,127 @@
+# hBlock Android
+
+Bloqueio de anúncios, rastreadores e malware no Android usando a lista oficial do
+[hBlock](https://github.com/hectorm/hblock) — **sem root**, sem servidor e sem
+conta. É o equivalente Android do `hblock.sh` do PC, adaptado ao fato de que o
+Android não tem um `/etc/hosts` editável pelo usuário.
+
+> **Aviso sobre o que é / não é:** este app filtra o **DNS do sistema**. Ele não
+> é um produto de segurança certificado e não substitui antivírus. Bloqueadores
+> baseados em DNS têm limites conhecidos (listados abaixo).
+
+## Como funciona
+
+```
+app consulta um domínio
+  └─► sistema pergunta ao DNS ──► VPN local (10.10.10.2) deste app
+        ├─ domínio na lista hBlock ──► resposta sintética 0.0.0.0 / :: / NODATA
+        └─ domínio liberado ────────► consulta repassada ao DNS upstream
+                                      (padrão 1.1.1.1, reserva 8.8.8.8)
+                                      e a resposta volta para o app
+```
+
+1. O app sobe uma `VpnService` **local** (nenhum tráfego sai para um servidor
+   nosso — não existe servidor). O túnel anuncia `10.10.10.2` como DNS do
+   sistema e captura **somente** o tráfego destinado a esse IP (rota `/32`);
+   todo o resto do tráfego (sites, jogos, IPv6) segue o caminho normal.
+   É a mesma técnica de bloqueadores DNS leves como o DNS66.
+2. A lista é baixada de `https://hblock.molinero.dev/hosts_domains.txt`
+   (build oficial do hBlock, ~500 mil domínios), ordenada e mantida em memória
+   como um array ordenado com **busca binária** (~2 µs por consulta).
+3. Um domínio bloqueado bloqueia também seus **subdomínios** (herança típica
+   de filtros DNS; no arquivo `hosts` do PC isso não existe). Domínios que
+   você liberar na allowlist são consultados normalmente (com os subdomínios).
+4. Consultas liberadas são repassadas via UDP/53 ao DNS upstream configurável
+   na tela (padrão `1.1.1.1` da Cloudflare, com fallback `8.8.8.8`).
+
+**Privacidade:** o único destino dos seus dados é (a) o servidor do hBlock ao
+baixar a lista e (b) o DNS upstream que **você** escolheu, que recebe as
+consultas dos domínios liberados, como qualquer DNS recursivo receberia.
+Não há coleta, analytics nem servidor intermediário.
+
+## Uso
+
+1. Instale o APK (`app/build/outputs/apk/debug/app-debug.apk`).
+2. Abra o app e toque em **Baixar / atualizar lista do hBlock** (±11 MB, uma vez).
+3. Toque em **Ativar bloqueio** e confirme o diálogo de permissão da VPN.
+4. Pronto. A tela mostra quantas consultas passaram e quantas foram bloqueadas.
+
+- **Atualizar a lista:** baixe de novo quando quiser; se o bloqueio estiver
+  ativo, a lista nova entra em vigor na hora, sem reiniciar a VPN.
+- **Falso positivo:** digite o domínio em "Permitir um domínio" →
+  **Adicionar à allowlist**. Vale para o domínio e subdomínios, e persiste
+  entre reinicializações. **Limpar allowlist** remove tudo.
+- **Parar:** botão **Parar bloqueio** (ou revogar a VPN nas configurações do Android).
+
+## Limitações (leia antes de culpar o app)
+
+| Limitação | Por quê / o que fazer |
+|---|---|
+| DNS-over-HTTPS (DoH) de navegador/app contorna | DoH vai para a porta 443; nenhum filtro DNS local enxerga. Desative o "DNS seguro" do navegador se quiser o bloqueio nele. |
+| **DNS privado do Android** (DoT, porta 853) contorna | Vá em Configurações → Rede → **DNS privado** e deixe em **Desligado** (ou Automático). |
+| Apps com resolvedor próprio / IP fixo contornam | Comportamento de alguns apps/jogos; não há como filtrar sem inspeção completa de tráfego. |
+| IPv6 de apps que usam DNS IPv6 próprio | Nosso DNS anunciado é IPv4; o tráfego IPv6 normal não é afetado, mas também não é filtrado. |
+| Falsos positivos da lista (~507 mil domínios hoje) | A lista é a oficial do hBlock; falsos positivos se resolvem na allowlist reportando ao mantenedor da fonte original. |
+| Consumo de memória | A lista em memória ocupa dezenas de MB (uso típico OK em aparelhos com 3 GB+ de RAM). |
+| Uma VPN por vez no Android | Com este bloqueio ativo, outra VPN (corporativa etc.) não roda ao mesmo tempo. |
+
+## Problemas comuns
+
+- **"Nenhuma lista baixada" ao ativar:** baixe a lista primeiro (passo 2) — o
+  botão de ativar já faz isso automaticamente na primeira vez.
+- **Nada é bloqueado:** confirme (1) ícone de chave/VPN na barra de status,
+  (2) DNS privado desligado, (3) a estatística "Bloqueadas" subindo ao abrir
+  um app com anúncios.
+- **Quebrou um site/app:** adicione o domínio à allowlist — não precisa
+  reiniciar nada.
+- **O Android mata o bloqueio sozinho:** desative a otimização de bateria
+  ("Não otimizar") para este app nas configurações, senão algumas fabricantes
+  encerram o serviço em segundo plano.
+- **Sem internet após ativar:** o upstream pode estar bloqueado pela rede
+  (Wi-Fi escolar/corporativo). Troque o DNS upstream na tela (ex.: `8.8.8.8`)
+  ou desligue o bloqueio nesses Wi-Fi restritos.
+
+## Arquitetura
+
+```
+br.felipe.hblock
+├── MainActivity.java       Tela única: baixar lista, ligar/desligar, stats, allowlist
+├── HBlockVpnService.java   VpnService local: túnel /32, loop de pacotes, repasse upstream
+├── BlocklistStore.java     Download/validação/persistência da lista e da allowlist
+├── DomainList.java         Parser do formato hBlock (domínios e hosts) + busca binária [puro]
+├── DnsPacket.java          Parser/construtor de mensagens DNS (RFC 1035) [puro]
+└── IpPacket.java           Pacotes IP/UDP do túnel, checksums IPv4/IPv6 [puro]
+```
+
+Sem dependências AndroidX/Terceiros: só o framework do Android (API 21+),
+Java 17. As três classes marcadas `[puro]` não importam Android e foram
+testadas na JVM (parser da lista real, respostas DNS, checksums).
+
+Dados locais (pasta interna do app):
+
+- `hblock_domains.txt` — lista baixada, um domínio por linha, ordenada
+- `allowlist.txt` — domínios que você liberou
+
+## Compilação
+
+Pré-requisitos: JDK 17+ e Android SDK (API 34). Neste ambiente:
+
+```sh
+export JAVA_HOME=/usr/lib/jvm/java-21-openjdk   # ajuste para o seu JDK
+./gradlew assembleDebug
+# APK: app/build/outputs/apk/debug/app-debug.apk
+```
+
+> Detalhe de ambiente: `/usr/lib/jvm/java-17-openjdk` aqui é só JRE (sem
+> `javac`); por isso o build usa o JDK 21 instalado.
+
+Release assinado e minificação ficam para depois (o `proguard-rules.pro` já
+está no lugar; hoje `isMinifyEnabled = false`).
+
+## Licença e créditos
+
+App de uso local/pessoal. A lista pertence ao projeto
+[hBlock](https://github.com/hectorm/hblock) (scripts e listas sob suas
+respectivas licenças — veja o repositório oficial). Este app apenas consome
+as builds públicas já geradas pelo projeto em
+[hblock.molinero.dev](https://hblock.molinero.dev).

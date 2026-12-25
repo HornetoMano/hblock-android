@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Escudo branco sobre o fundo verde do icone adaptativo, com barra diagonal -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,22 L82,32 V54 C82,72 70,84 54,90 C38,84 26,72 26,54 V32 Z" />
+    <path
+        android:fillColor="#0B3D2E"
+        android:pathData="M35,71 L71,33 L77,39 L41,77 Z" />
+</vector>
