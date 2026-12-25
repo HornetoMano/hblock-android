@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Modo sistema escuro: o tema padrao vira o Material escuro.
+         As variantes explicitas Light/Dark (values/themes.xml) nao sao
+         afetadas, para a escolha manual do usuario sempre vencer. -->
+    <style name="Theme.HBlockAndroid" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/hblock_window_bg</item>
+    </style>
+</resources>

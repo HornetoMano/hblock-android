@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@color/hblock_window_bg"
+    android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -24,6 +26,13 @@
             android:textSize="14sp" />
 
         <TextView
+            android:id="@+id/versionText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textSize="13sp" />
+
+        <TextView
             android:id="@+id/statusText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -43,7 +52,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:textColor="#B00020"
+            android:textColor="@color/hblock_error_text"
             android:textSize="14sp"
             android:visibility="gone" />
 
@@ -70,6 +79,20 @@
             android:layout_marginTop="8dp"
             android:text="Ativar bloqueio" />
 
+        <Button
+            android:id="@+id/updateButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Verificar atualização do app" />
+
+        <Button
+            android:id="@+id/themeButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Tema: Sistema" />
+
         <TextView
             android:id="@+id/statsText"
             android:layout_width="match_parent"
@@ -83,6 +106,13 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/diagnosticText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textSize="13sp" />
 
         <TextView
             android:layout_width="match_parent"
@@ -132,7 +162,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
-            android:text="Como funciona: o app cria uma VPN local que só intercepta as consultas DNS do sistema. Domínios da lista do hBlock recebem resposta vazia (0.0.0.0); os demais são repassados ao DNS upstream acima. Desligue o &quot;DNS privado&quot; do Android nas configurações, senão ele pode contornar o bloqueio."
+            android:text="Como funciona: o app cria uma VPN local que só intercepta as consultas DNS do sistema. Domínios da lista do hBlock recebem resposta vazia (0.0.0.0); os demais são repassados primeiro ao DNS da sua própria rede (capturado antes de ligar a VPN) e, em paralelo, ao DNS upstream acima. Desligue o &quot;DNS privado&quot; do Android nas configurações, senão ele pode contornar o bloqueio."
             android:textSize="13sp" />
     </LinearLayout>
 </ScrollView>

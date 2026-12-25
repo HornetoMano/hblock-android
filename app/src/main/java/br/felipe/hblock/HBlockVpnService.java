@@ -4,9 +4,13 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
@@ -14,11 +18,22 @@ import android.os.ParcelFileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Serviço de VPN local (sem servidor, sem root) que funciona como um
@@ -34,10 +49,15 @@ import java.util.concurrent.Executors;
  *       o QNAME é comparado com a lista do hBlock (busca binária, com
  *       herança para subdomínios, respeitando a allowlist).</li>
  *   <li>Bloqueado → resposta sintética local (0.0.0.0 / :: / NODATA).
- *       Liberado → a consulta original é repassada via UDP/53 para o DNS
- *       upstream configurado (padrão 1.1.1.1, reserva 8.8.8.8), com o
+ *       Liberado → a consulta original é repassada ao DNS upstream, com o
  *       socket {@link #protect} para não entrar no próprio túnel, e a
- *       resposta volta para quem perguntou.</li>
+ *       resposta volta para quem perguntou. Os candidatos a upstream
+ *       (por ordem) são: os DNS da rede <b>original</b>, capturados antes
+ *       de o túnel subir (roteador/ISP — caminho que a rede já prova que
+ *       funciona), o DNS configurado na tela (padrão 1.1.1.1) e
+ *       8.8.8.8. A consulta vai <b>em paralelo</b> para todos via UDP/53
+ *       e o primeiro que responder vence; se o UDP falhar (rede que
+ *       bloqueia/sequestra DNS público), tenta TCP/53.</li>
  * </ol>
  *
  * <p>Limitações conhecidas (inerentes ao método, ver README):
@@ -56,13 +76,25 @@ public class HBlockVpnService extends VpnService {
     static final String VIRTUAL_DNS = "10.10.10.2";
 
     private static final int NOTIFICATION_ID = 1001;
-    private static final int UPSTREAM_TIMEOUT_MS = 3_000;
+    private static final int UPSTREAM_TIMEOUT_MS = 2_800;
+    private static final int UPSTREAM_TCP_TIMEOUT_MS = 2_500;
+    // Rede que sequestra/bloqueia DNS público é comum: mais candidatos
+    // simultâneos que isso só pesam no roteador.
+    private static final int MAX_UPSTREAM_CANDIDATES = 4;
+
+    /** Extra (String[]) com os DNS da rede original, capturados pela Activity antes de subir a VPN. */
+    public static final String EXTRA_UNDERLYING_DNS = "underlying_dns";
 
     public static volatile boolean running = false;
     public static volatile long totalQueries = 0;
     public static volatile long blockedQueries = 0;
     public static volatile String lastBlockedDomain = "";
     public static volatile String lastError = "";
+    /** Diagnóstico do upstream em uso (mostrado na tela). */
+    public static volatile String upstreamInUse = "";
+    public static volatile String lastUpstreamStatus = "—";
+    public static volatile long upstreamOk = 0;
+    public static volatile long upstreamFail = 0;
 
     private final Object writeLock = new Object();
     private volatile boolean stopping = false;
@@ -78,6 +110,9 @@ public class HBlockVpnService extends VpnService {
     private ExecutorService workers;
     private String upstreamPrimary = BlocklistStore.DEFAULT_UPSTREAM;
     private String upstreamFallback = BlocklistStore.FALLBACK_UPSTREAM;
+    /** Candidatos a upstream desta subida, já deduplicados (DNS original primeiro). */
+    private volatile List<String> upstreamCandidates = Collections.emptyList();
+    private volatile List<String> underlyingFromActivity = null;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -90,6 +125,11 @@ public class HBlockVpnService extends VpnService {
         }
         if (running || starting) {
             return START_STICKY;
+        }
+        if (intent != null) {
+            String[] extra = intent.getStringArrayExtra(EXTRA_UNDERLYING_DNS);
+            underlyingFromActivity = extra == null
+                    ? null : new ArrayList<>(java.util.Arrays.asList(extra));
         }
         lastError = "";
         stopping = false;
@@ -109,6 +149,17 @@ public class HBlockVpnService extends VpnService {
                 if (upstreamPrimary.equals(BlocklistStore.FALLBACK_UPSTREAM)) {
                     upstreamFallback = BlocklistStore.DEFAULT_UPSTREAM;
                 }
+                // ANTES de establish(): neste momento a rede ativa ainda é
+                // a underlying, então dá para saber quais são os DNS dela
+                // (roteador/ISP). É o caminho de repasse mais confiável —
+                // redes que bloqueiam/sequestram DNS público (1.1.1.1,
+                // 8.8.8.8) são o motivo nº 1 de "ativou e nada conecta".
+                List<String> underlying = underlyingFromActivity != null
+                        && !underlyingFromActivity.isEmpty()
+                        ? underlyingFromActivity
+                        : captureUnderlyingDns(this);
+                upstreamCandidates = buildCandidates(underlying);
+                upstreamInUse = join(upstreamCandidates);
                 int loaded = BlocklistStore.ensureLoaded(this);
                 if (generation != startGeneration) {
                     return; // um STOP chegou durante a carga: desiste
@@ -130,6 +181,9 @@ public class HBlockVpnService extends VpnService {
                 }
                 totalQueries = 0;
                 blockedQueries = 0;
+                upstreamOk = 0;
+                upstreamFail = 0;
+                lastUpstreamStatus = "—";
                 lastBlockedDomain = "";
                 workers = Executors.newCachedThreadPool();
                 running = true;
@@ -182,18 +236,27 @@ public class HBlockVpnService extends VpnService {
                 if (len <= 0) {
                     break;
                 }
-                IpPacket.UdpPacket packet = IpPacket.parseUdp(buffer, len);
-                if (!IpPacket.isDns(packet)) {
-                    continue;
-                }
-                final IpPacket.UdpPacket req = packet;
-                final byte[] payload = packet.payload;
-                ExecutorService w = workers;
-                if (w != null && !w.isShutdown()) {
-                    w.execute(() -> handleDns(req, payload));
+                try {
+                    IpPacket.UdpPacket packet = IpPacket.parseUdp(buffer, len);
+                    if (!IpPacket.isDns(packet)) {
+                        continue;
+                    }
+                    final IpPacket.UdpPacket req = packet;
+                    final byte[] payload = packet.payload;
+                    ExecutorService w = workers;
+                    if (w != null && !w.isShutdown()) {
+                        w.execute(() -> handleDns(req, payload));
+                    }
+                } catch (Exception e) {
+                    // Um pacote estranho nunca pode matar o loop: túnel vivo
+                    // com loop morto = DNS do sistema apontando para um IP
+                    // que ninguém responde ("nada conecta").
+                    if (!stopping) {
+                        lastError = "Erro ao processar pacote: " + e.getMessage();
+                    }
                 }
             }
-        } catch (IOException e) {
+        } catch (Exception e) {
             if (!stopping) {
                 lastError = "Túnel encerrado: " + e.getMessage();
             }
@@ -202,75 +265,314 @@ public class HBlockVpnService extends VpnService {
                 in.close();
             } catch (IOException ignored) {
             }
+            if (!stopping) {
+                // Saída inesperada do loop: derruba o túnel (o Android tira
+                // 10.10.10.2 do DNS do sistema e a internet volta ao normal)
+                // em vez de deixar um DNS morto configurado.
+                stopTunnelQuietly();
+                stopSelf();
+            }
         }
     }
 
     private void handleDns(IpPacket.UdpPacket request, byte[] payload) {
-        DnsPacket.Question question = DnsPacket.parseQuestion(payload);
-        if (question == null) {
-            return; // consulta malformada ou resposta: descarta
-        }
-        totalQueries++;
-
-        byte[] answer;
-        if (BlocklistStore.isBlocked(question.name)) {
-            blockedQueries++;
-            lastBlockedDomain = question.name;
-            answer = DnsPacket.buildBlockedResponse(payload, question);
-        } else {
-            answer = forwardUpstream(payload);
-            if (answer == null) {
-                answer = DnsPacket.buildServFailResponse(payload, question);
+        DnsPacket.Question question = null;
+        try {
+            question = DnsPacket.parseQuestion(payload);
+            if (question == null) {
+                return; // consulta malformada ou resposta: descarta
             }
-        }
+            totalQueries++;
 
-        byte[] responsePacket = IpPacket.buildUdpResponse(request, answer);
-        synchronized (writeLock) {
-            if (tunOut != null && !stopping) {
+            byte[] answer;
+            if (BlocklistStore.isBlocked(question.name)) {
+                blockedQueries++;
+                lastBlockedDomain = question.name;
+                answer = DnsPacket.buildBlockedResponse(payload, question);
+            } else {
+                answer = forwardUpstream(payload);
+                if (answer == null) {
+                    answer = DnsPacket.buildServFailResponse(payload, question);
+                }
+            }
+
+            byte[] responsePacket = IpPacket.buildUdpResponse(request, answer);
+            synchronized (writeLock) {
+                if (tunOut != null && !stopping) {
+                    try {
+                        tunOut.write(responsePacket);
+                        tunOut.flush();
+                    } catch (IOException ignored) {
+                        // Túnel fechando: a consulta se perde e o cliente repete.
+                    }
+                }
+            }
+        } catch (Exception e) {
+            if (!stopping) {
+                lastError = "Erro interno no DNS: " + e.getMessage();
+            }
+            if (question != null) {
                 try {
-                    tunOut.write(responsePacket);
-                    tunOut.flush();
-                } catch (IOException ignored) {
-                    // Túnel fechando: a consulta se perde e o cliente repete.
+                    byte[] packet = IpPacket.buildUdpResponse(request,
+                            DnsPacket.buildServFailResponse(payload, question));
+                    synchronized (writeLock) {
+                        if (tunOut != null && !stopping) {
+                            tunOut.write(packet);
+                            tunOut.flush();
+                        }
+                    }
+                } catch (Exception ignored) {
                 }
             }
         }
     }
 
     /**
-     * Repassa a consulta ao DNS upstream (com fallback) e devolve a
-     * resposta bruta, ou {@code null} se ninguém respondeu.
+     * Monta a lista de candidatos a upstream desta subida: DNS da rede
+     * original primeiro, depois o configurado na tela e os públicos.
+     * Filtra o nosso DNS virtual (loop) e limita o total.
+     */
+    private List<String> buildCandidates(List<String> underlying) {
+        Set<String> set = new LinkedHashSet<>();
+        if (underlying != null) {
+            for (String ip : underlying) {
+                addCandidate(set, ip);
+            }
+        }
+        addCandidate(set, upstreamPrimary);
+        addCandidate(set, upstreamFallback);
+        addCandidate(set, BlocklistStore.DEFAULT_UPSTREAM);
+        addCandidate(set, BlocklistStore.FALLBACK_UPSTREAM);
+        List<String> out = new ArrayList<>(set);
+        while (out.size() > MAX_UPSTREAM_CANDIDATES) {
+            out.remove(out.size() - 1);
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    private static void addCandidate(Set<String> set, String ip) {
+        if (ip == null) {
+            return;
+        }
+        String v = ip.trim();
+        if (v.isEmpty() || v.equals(VIRTUAL_DNS) || v.equals("127.0.0.1")
+                || v.equals("::1")) {
+            return;
+        }
+        set.add(v);
+    }
+
+    private static String join(List<String> items) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : items) {
+            if (sb.length() > 0) {
+                sb.append(", ");
+            }
+            sb.append(s);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Lê os servidores DNS da rede ativa <b>atual</b>. Deve ser chamado
+     * quando a nossa VPN ainda não está no ar (senão o DNS ativo é o
+     * nosso 10.10.10.2 — filtrado fora aqui). API 23+.
+     */
+    public static List<String> captureUnderlyingDns(Context ctx) {
+        List<String> out = new ArrayList<>();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return out;
+        }
+        try {
+            ConnectivityManager cm = (ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) {
+                return out;
+            }
+            Network network = cm.getActiveNetwork();
+            if (network == null) {
+                return out;
+            }
+            LinkProperties lp = cm.getLinkProperties(network);
+            if (lp == null) {
+                return out;
+            }
+            for (InetAddress addr : lp.getDnsServers()) {
+                String host = addr.getHostAddress();
+                if (host != null && !host.equals(VIRTUAL_DNS)) {
+                    out.add(host);
+                }
+            }
+        } catch (Exception ignored) {
+            // Sem captura: os candidatos públicos assumem.
+        }
+        return out;
+    }
+
+    /**
+     * Repassa a consulta aos candidatos a upstream <b>em paralelo</b>
+     * (UDP/53) e devolve a primeira resposta; se o UDP falhar em todos,
+     * tenta TCP/53 em sequência. {@code null} só se ninguém responder.
+     *
+     * <p>Paralelo importa: antes era um servidor por vez com 3 s de
+     * timeout — numa rede que ignora 1.1.1.1/8.8.8.8 a consulta só
+     * falhava depois de 6 s, quando o resolver do sistema já tinha
+     * desistido ("nada conecta").</p>
      */
     private byte[] forwardUpstream(byte[] query) {
-        String[] servers = upstreamPrimary.equals(upstreamFallback)
-                ? new String[]{upstreamPrimary}
-                : new String[]{upstreamPrimary, upstreamFallback};
-        for (String server : servers) {
-            DatagramSocket socket = null;
-            try {
-                socket = new DatagramSocket();
-                // Sem protect() o pacote entraria no nosso próprio túnel.
-                if (!protect(socket)) {
-                    continue;
+        List<String> servers = upstreamCandidates;
+        if (servers == null || servers.isEmpty()) {
+            servers = buildCandidates(null);
+            upstreamCandidates = servers;
+            upstreamInUse = join(servers);
+        }
+
+        final byte[][] result = new byte[1][];
+        final String[] winner = new String[1];
+        final long[] winnerMs = new long[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        final List<DatagramSocket> openSockets =
+                Collections.synchronizedList(new ArrayList<DatagramSocket>());
+
+        for (final String server : servers) {
+            Thread t = new Thread(() -> {
+                long start = System.nanoTime();
+                byte[] resp = queryUdp(server, query, openSockets);
+                if (resp != null) {
+                    long ms = (System.nanoTime() - start) / 1_000_000L;
+                    synchronized (result) {
+                        if (result[0] == null) {
+                            result[0] = resp;
+                            winner[0] = server;
+                            winnerMs[0] = ms;
+                            latch.countDown();
+                        }
+                    }
                 }
-                socket.setSoTimeout(UPSTREAM_TIMEOUT_MS);
-                socket.connect(InetAddress.getByName(server), 53);
-                socket.send(new DatagramPacket(query, query.length));
-                byte[] buf = new byte[8192];
-                DatagramPacket resp = new DatagramPacket(buf, buf.length);
-                socket.receive(resp);
-                byte[] out = new byte[resp.getLength()];
-                System.arraycopy(resp.getData(), 0, out, 0, resp.getLength());
-                return out;
-            } catch (Exception e) {
-                // Timeout/erro de rede: tenta o próximo servidor.
-            } finally {
-                if (socket != null) {
-                    socket.close();
+            }, "hblock-upstream");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        try {
+            latch.await(UPSTREAM_TIMEOUT_MS + 500L, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        // Fecha os sockets perdedores (acorda quem está em receive()).
+        synchronized (openSockets) {
+            for (DatagramSocket s : openSockets) {
+                try {
+                    s.close();
+                } catch (Exception ignored) {
                 }
             }
         }
+
+        synchronized (result) {
+            if (result[0] != null) {
+                upstreamOk++;
+                lastUpstreamStatus = "OK via " + winner[0]
+                        + " (" + winnerMs[0] + " ms)";
+                return result[0];
+            }
+        }
+
+        // UDP morreu em todos: TCP/53 costuma passar onde o UDP é
+        // bloqueado/sequestrado (e é o fallback natural do DNS).
+        for (String server : servers) {
+            long start = System.nanoTime();
+            byte[] resp = queryTcp(server, query);
+            if (resp != null) {
+                long ms = (System.nanoTime() - start) / 1_000_000L;
+                upstreamOk++;
+                lastUpstreamStatus = "OK via " + server + " TCP (" + ms + " ms)";
+                return resp;
+            }
+        }
+
+        upstreamFail++;
+        lastUpstreamStatus = "falhou em todos (" + join(servers) + ")";
         return null;
+    }
+
+    private byte[] queryUdp(String server, byte[] query,
+                            List<DatagramSocket> openSockets) {
+        DatagramSocket socket = null;
+        try {
+            socket = new DatagramSocket();
+            openSockets.add(socket);
+            // Sem protect() o pacote entraria no nosso próprio túnel.
+            if (!protect(socket)) {
+                return null;
+            }
+            socket.setSoTimeout(UPSTREAM_TIMEOUT_MS);
+            socket.connect(InetAddress.getByName(server), 53);
+            socket.send(new DatagramPacket(query, query.length));
+            byte[] buf = new byte[8192];
+            DatagramPacket resp = new DatagramPacket(buf, buf.length);
+            socket.receive(resp);
+            byte[] out = new byte[resp.getLength()];
+            System.arraycopy(resp.getData(), 0, out, 0, resp.getLength());
+            return out;
+        } catch (Exception e) {
+            return null; // timeout/rede: outro candidato pode vencer
+        } finally {
+            if (socket != null) {
+                socket.close();
+            }
+        }
+    }
+
+    /** Consulta DNS via TCP/53 (comprimento de 2 bytes + mensagem, RFC 1035 §4.2.2). */
+    private byte[] queryTcp(String server, byte[] query) {
+        Socket socket = null;
+        try {
+            socket = new Socket();
+            if (!protect(socket)) {
+                return null;
+            }
+            socket.connect(new InetSocketAddress(server, 53),
+                    UPSTREAM_TCP_TIMEOUT_MS);
+            socket.setSoTimeout(UPSTREAM_TCP_TIMEOUT_MS);
+            OutputStream out = socket.getOutputStream();
+            out.write((query.length >> 8) & 0xFF);
+            out.write(query.length & 0xFF);
+            out.write(query);
+            out.flush();
+            InputStream in = socket.getInputStream();
+            byte[] lenBuf = readExactly(in, 2);
+            if (lenBuf == null) {
+                return null;
+            }
+            int len = ((lenBuf[0] & 0xFF) << 8) | (lenBuf[1] & 0xFF);
+            if (len <= 0 || len > 65535) {
+                return null;
+            }
+            return readExactly(in, len);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (socket != null) {
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    private static byte[] readExactly(InputStream in, int len) throws IOException {
+        byte[] buf = new byte[len];
+        int off = 0;
+        while (off < len) {
+            int read = in.read(buf, off, len - off);
+            if (read < 0) {
+                return null;
+            }
+            off += read;
+        }
+        return buf;
     }
 
     private void startForegroundCompat() {

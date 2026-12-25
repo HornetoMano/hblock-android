@@ -15,8 +15,9 @@ Android não tem um `/etc/hosts` editável pelo usuário.
 app consulta um domínio
   └─► sistema pergunta ao DNS ──► VPN local (10.10.10.2) deste app
         ├─ domínio na lista hBlock ──► resposta sintética 0.0.0.0 / :: / NODATA
-        └─ domínio liberado ────────► consulta repassada ao DNS upstream
-                                      (padrão 1.1.1.1, reserva 8.8.8.8)
+        └─ domínio liberado ────────► consulta repassada em paralelo ao
+                                      DNS da sua rede + upstream da tela
+                                      (padrão 1.1.1.1) + 8.8.8.8
                                       e a resposta volta para o app
 ```
 
@@ -31,12 +32,19 @@ app consulta um domínio
 3. Um domínio bloqueado bloqueia também seus **subdomínios** (herança típica
    de filtros DNS; no arquivo `hosts` do PC isso não existe). Domínios que
    você liberar na allowlist são consultados normalmente (com os subdomínios).
-4. Consultas liberadas são repassadas via UDP/53 ao DNS upstream configurável
-   na tela (padrão `1.1.1.1` da Cloudflare, com fallback `8.8.8.8`).
+4. Consultas liberadas são repassadas **em paralelo** via UDP/53 para os
+   DNS da **rede original** (roteador/ISP, capturados antes de a VPN subir —
+   o caminho que a rede já prova que funciona), para o upstream configurável
+   na tela (padrão `1.1.1.1` da Cloudflare) e para `8.8.8.8`; o primeiro que
+   responder vence. Se o UDP falhar em todos (rede que bloqueia/sequestra DNS
+   público, comum em ISPs), há fallback para TCP/53. Isso existe porque usar
+   só DNS público sequencial com timeout longo fazia "ativar e nada conectar"
+   nessas redes.
 
 **Privacidade:** o único destino dos seus dados é (a) o servidor do hBlock ao
-baixar a lista e (b) o DNS upstream que **você** escolheu, que recebe as
-consultas dos domínios liberados, como qualquer DNS recursivo receberia.
+baixar a lista, (b) o GitHub ao verificar atualização do app e (c) os DNS
+upstream (o da sua rede e o que **você** configurou), que recebem as consultas
+dos domínios liberados, como qualquer DNS recursivo receberia.
 Não há coleta, analytics nem servidor intermediário.
 
 ## Uso
@@ -52,6 +60,11 @@ Não há coleta, analytics nem servidor intermediário.
   **Adicionar à allowlist**. Vale para o domínio e subdomínios, e persiste
   entre reinicializações. **Limpar allowlist** remove tudo.
 - **Parar:** botão **Parar bloqueio** (ou revogar a VPN nas configurações do Android).
+- **Tema:** botão **Tema** alterna Sistema (segue o modo escuro do aparelho,
+  via recursos `values-night`) → Claro → Escuro, com a escolha salva.
+- **Atualizar o app:** botão **Verificar atualização do app** consulta a
+  última release no GitHub; havendo versão nova, baixa o APK para a pasta
+  Downloads (notificação do sistema) — tocar nela abre o instalador.
 
 ## Limitações (leia antes de culpar o app)
 
@@ -77,25 +90,29 @@ Não há coleta, analytics nem servidor intermediário.
 - **O Android mata o bloqueio sozinho:** desative a otimização de bateria
   ("Não otimizar") para este app nas configurações, senão algumas fabricantes
   encerram o serviço em segundo plano.
-- **Sem internet após ativar:** o upstream pode estar bloqueado pela rede
-  (Wi-Fi escolar/corporativo). Troque o DNS upstream na tela (ex.: `8.8.8.8`)
-  ou desligue o bloqueio nesses Wi-Fi restritos.
+- **Sem internet após ativar:** olhe a linha de diagnóstico na tela
+  ("Última consulta liberada"): se mostrar `falhou em todos`, a rede não
+  está alcançando nenhum upstream (Wi-Fi escolar/corporativo restrito) —
+  troque o DNS upstream na tela (ex.: `8.8.8.8`) ou desligue o bloqueio
+  nessas redes. Se o túnel cair por dentro, o serviço o derruba de vez
+  (a internet volta ao normal em vez de ficar com um DNS morto).
 
 ## Arquitetura
 
 ```
 br.felipe.hblock
-├── MainActivity.java       Tela única: baixar lista, ligar/desligar, stats, allowlist
-├── HBlockVpnService.java   VpnService local: túnel /32, loop de pacotes, repasse upstream
+├── MainActivity.java       Tela única: baixar lista, ligar/desligar, stats, allowlist, tema, atualizar app
+├── HBlockVpnService.java   VpnService local: túnel /32, loop de pacotes, repasse upstream em paralelo
 ├── BlocklistStore.java     Download/validação/persistência da lista e da allowlist
 ├── DomainList.java         Parser do formato hBlock (domínios e hosts) + busca binária [puro]
 ├── DnsPacket.java          Parser/construtor de mensagens DNS (RFC 1035) [puro]
+├── VersionUtils.java       Comparação de versões para o botão de atualização [puro]
 └── IpPacket.java           Pacotes IP/UDP do túnel, checksums IPv4/IPv6 [puro]
 ```
 
 Sem dependências AndroidX/Terceiros: só o framework do Android (API 21+),
-Java 17. As três classes marcadas `[puro]` não importam Android e foram
-testadas na JVM (parser da lista real, respostas DNS, checksums).
+Java 17. As quatro classes marcadas `[puro]` não importam Android e foram
+testadas na JVM (parser da lista real, respostas DNS, checksums, versões).
 
 Dados locais (pasta interna do app):
 
