@@ -260,6 +260,11 @@ public class HBlockVpnService extends VpnService {
         builder.addAddress(VIRTUAL_DNS, 32);
         builder.addRoute(VIRTUAL_DNS, 32);
         builder.addDnsServer(VIRTUAL_DNS);
+        // CRITICO: por padrao o fd do establish() e NAO-bloqueante
+        // (documentacao do AOSP), e um read() sem pacote pronto retorna 0
+        // na hora — nosso loop interpretava isso como "tunel acabou" e
+        // derrubava a ativacao. Era esse o bug do "Ativando -> parado".
+        builder.setBlocking(true);
         // O próprio app fica fora do túnel: baixar a lista e repassar
         // consultas ao upstream não podem entrar em loop nem ser bloqueados.
         builder.addDisallowedApplication(getPackageName());
@@ -290,15 +295,24 @@ public class HBlockVpnService extends VpnService {
             byte[] buffer = new byte[32767];
             while (!stopping) {
                 int len = in.read(buffer);
-                if (len <= 0) {
-                    // Caminho silencioso classico: Ativando... -> parado
-                    // sem erro nenhum. Agora vira diagnostico explicito.
+                if (len == 0) {
+                    // Nenhum pacote pronto ainda (fd nao-bloqueante em
+                    // alguma ROM, ou retorno vazio do TUN): NAO e fim do
+                    // tunel. Continua lendo, com uma pausa curta para nao
+                    // girar a CPU nesse caso. O fim real e len < 0.
+                    try {
+                        Thread.sleep(10);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                    continue;
+                }
+                if (len < 0) {
                     if (!stopping) {
-                        setLastError("A leitura do túnel terminou logo ao "
-                                + "iniciar (retorno " + len + "). Feche e "
-                                + "abra o app, desligue outras VPNs e toque "
-                                + "em Ativar de novo; se repetir, copie este "
-                                + "texto.");
+                        setLastError("A leitura do túnel terminou (retorno "
+                                + len + "). Feche e abra o app, desligue "
+                                + "outras VPNs e toque em Ativar de novo; "
+                                + "se repetir, copie este texto.");
                     }
                     break;
                 }
