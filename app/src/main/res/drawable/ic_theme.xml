@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Meio-lua (tema escuro/claro) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?attr/colorPrimary">
+    <path
+        android:fillColor="@android:color/black"
+        android:pathData="M20.9,15.4c-1.5,0.9 -3.2,1.4 -5,1.4 -5.8,0 -10.5,-4.7 -10.5,-10.5 0,-1.8 0.5,-3.6 1.4,-5.1C3.5,3.1 1.7,6.3 1.7,9.8c0,5.8 4.7,10.5 10.5,10.5 3.5,0 6.6,-1.7 8.6,-4.4 -0.5,-0.2 -0.9,-0.3 -1.3,-0.2zM21.8,8.4l-1.2,-0.8 -1.2,0.8 0.5,-1.4 -1.2,-0.8 1.4,0 0.5,-1.4 0.5,1.4 1.4,0 -1.2,0.8z" />
+</vector>

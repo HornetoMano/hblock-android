@@ -1,17 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Tema apenas do framework (android:), sem AppCompat/AndroidX.
-         Theme.HBlockAndroid segue o modo do sistema (a variante em
-         values-night troca o pai para o tema escuro); as variantes
-         explicitas Light/Dark sao usadas quando o usuario escolhe o
-         tema manualmente no botao da tela inicial. -->
-    <style name="Theme.HBlockAndroid" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/hblock_window_bg</item>
-    </style>
-    <style name="Theme.HBlockAndroidLight" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/hblock_window_bg</item>
-    </style>
-    <style name="Theme.HBlockAndroidDark" parent="android:Theme.Material.NoActionBar">
+    <!-- Material Design 3 (Material Components). O DayNight alterna o
+         esquema claro/escuro conforme o modo noturno aplicado pelo
+         AppCompatDelegate (Sistema/Claro/Escuro, ver HBlockApplication).
+         colorPrimary/onPrimary/error sao sobrepostos com a identidade
+         verde do hBlock; no Android 12+ o DynamicColors (Material You)
+         pode assumi-los em tempo de execucao. -->
+    <style name="Theme.HBlockAndroid" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/hblock_primary</item>
+        <item name="colorOnPrimary">@color/hblock_on_primary</item>
+        <item name="colorError">@color/hblock_error</item>
         <item name="android:windowBackground">@color/hblock_window_bg</item>
     </style>
 </resources>

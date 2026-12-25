@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="hblock_window_bg">#121212</color>
-    <color name="hblock_error_text">#FF8A80</color>
+    <!-- Esquema escuro -->
+    <color name="hblock_primary">#8FD6B4</color>
+    <color name="hblock_on_primary">#003828</color>
+    <color name="hblock_error">#F2B8B5</color>
+    <color name="hblock_window_bg">#121614</color>
 </resources>

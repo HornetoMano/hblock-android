@@ -10,8 +10,8 @@ android {
         applicationId = "br.felipe.hblock"
         minSdk = 21
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     buildTypes {
@@ -30,5 +30,8 @@ android {
     }
 }
 
-// Sem dependências AndroidX: apenas o framework do Android.
-dependencies {}
+// Material Design 3 (AppCompat + Material Components) para tema/UI.
+dependencies {
+    implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation("com.google.android.material:material:1.11.0")
+}

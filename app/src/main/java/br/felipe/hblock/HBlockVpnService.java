@@ -86,6 +86,8 @@ public class HBlockVpnService extends VpnService {
     public static final String EXTRA_UNDERLYING_DNS = "underlying_dns";
 
     public static volatile boolean running = false;
+    /** {@code true} entre o START e o túnel ficar de pé (a tela mostra "Ativando…"). */
+    public static volatile boolean startingUp = false;
     public static volatile long totalQueries = 0;
     public static volatile long blockedQueries = 0;
     public static volatile String lastBlockedDomain = "";
@@ -131,15 +133,35 @@ public class HBlockVpnService extends VpnService {
             underlyingFromActivity = extra == null
                     ? null : new ArrayList<>(java.util.Arrays.asList(extra));
         }
-        lastError = "";
+        setLastError("");
         stopping = false;
         starting = true;
+        startingUp = true;
         final int generation = ++startGeneration;
         // Serviço iniciado via startForegroundService precisa chamar
         // startForeground() logo no começo (prazo ~5s no Android 12+).
-        startForegroundCompat();
+        // Se isso falhar, a ativacao continua mesmo assim (ver metodo).
+        try {
+            startForegroundCompat();
+        } catch (Throwable e) {
+            setLastError("Aviso da VPN falhou (" + e.getMessage()
+                    + "), mas o bloqueio continua subindo.");
+        }
         startAsync(generation);
         return START_STICKY;
+    }
+
+    /**
+     * Registra um erro de ativação no campo estático (lido pela tela no
+     * mesmo processo) e também em disco — se o processo morrer junto,
+     * a tela ainda mostra o que houve em vez de um "não ativa" mudo.
+     */
+    private void setLastError(String error) {
+        lastError = error == null ? "" : error;
+        try {
+            BlocklistStore.saveLastError(this, lastError);
+        } catch (Exception ignored) {
+        }
     }
 
     private void startAsync(final int generation) {
@@ -165,13 +187,15 @@ public class HBlockVpnService extends VpnService {
                     return; // um STOP chegou durante a carga: desiste
                 }
                 if (loaded == 0) {
-                    lastError = "Nenhuma lista do hBlock baixada. "
-                            + "Baixe a lista no app e tente de novo.";
+                    setLastError("Nenhuma lista do hBlock baixada. "
+                            + "Baixe a lista no app e tente de novo.");
                     stopSelf();
                     return;
                 }
                 if (!establishTunnel()) {
-                    lastError = "Não foi possível abrir o túnel VPN.";
+                    setLastError("Não foi possível abrir o túnel VPN "
+                            + "(permissão da VPN revogada? toque em Ativar de novo "
+                            + "e aceite o diálogo do sistema).");
                     stopSelf();
                     return;
                 }
@@ -189,15 +213,20 @@ public class HBlockVpnService extends VpnService {
                 running = true;
                 loopThread = new Thread(this::packetLoop, "hblock-tun");
                 loopThread.start();
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                // Throwable (inclui OutOfMemoryError ao carregar a lista):
+                // qualquer falha aqui tem que aparecer na tela e liberar o
+                // estado — senão o serviço fica "starting" para sempre e
+                // nenhum toque subsequente em Ativar faz efeito.
                 if (generation == startGeneration) {
-                    lastError = "Falha ao iniciar: " + e.getMessage();
+                    setLastError("Falha ao iniciar: " + e.getMessage());
                     stopTunnelQuietly();
                     stopSelf();
                 }
             } finally {
                 if (generation == startGeneration) {
                     starting = false;
+                    startingUp = false;
                 }
             }
         }, "hblock-start");
@@ -216,7 +245,11 @@ public class HBlockVpnService extends VpnService {
         // consultas ao upstream não podem entrar em loop nem ser bloqueados.
         builder.addDisallowedApplication(getPackageName());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false);
+            try {
+                builder.setMetered(false);
+            } catch (Exception ignored) {
+                // Opcional: algumas ROMs rejeitam; nao impede a VPN.
+            }
         }
         tunFd = builder.establish();
         if (tunFd == null) {
@@ -258,7 +291,7 @@ public class HBlockVpnService extends VpnService {
             }
         } catch (Exception e) {
             if (!stopping) {
-                lastError = "Túnel encerrado: " + e.getMessage();
+                setLastError("Túnel encerrado: " + e.getMessage());
             }
         } finally {
             try {
@@ -603,14 +636,27 @@ public class HBlockVpnService extends VpnService {
                 .setContentIntent(contentIntent)
                 .setOngoing(true)
                 .build();
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (Exception e) {
+            // ROMs diferentes rejeitam o type specialUse/NONE de formas
+            // diferentes. Uma falha aqui não pode derrubar a ativacao:
+            // tenta o overload simples e, se tambem falhar, segue sem
+            // notificacao (a VPN ainda sobe; so perdemos o aviso).
+            try {
+                startForeground(NOTIFICATION_ID, notification);
+            } catch (Exception ignored) {
+                setLastError("Aviso da VPN falhou (" + e.getMessage()
+                        + "), mas o bloqueio continua subindo.");
+            }
         }
     }
 
@@ -625,6 +671,7 @@ public class HBlockVpnService extends VpnService {
         stopping = true;
         running = false;
         starting = false;
+        startingUp = false;
         if (workers != null) {
             workers.shutdownNow();
             workers = null;

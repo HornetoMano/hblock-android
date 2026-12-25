@@ -60,8 +60,17 @@ Não há coleta, analytics nem servidor intermediário.
   **Adicionar à allowlist**. Vale para o domínio e subdomínios, e persiste
   entre reinicializações. **Limpar allowlist** remove tudo.
 - **Parar:** botão **Parar bloqueio** (ou revogar a VPN nas configurações do Android).
-- **Tema:** botão **Tema** alterna Sistema (segue o modo escuro do aparelho,
-  via recursos `values-night`) → Claro → Escuro, com a escolha salva.
+- **Tema:** botão **Tema** alterna Sistema (segue o modo escuro do aparelho)
+  → Claro → Escuro, com a escolha salva e aplicada pelo `AppCompatDelegate`
+  já na abertura do app (`HBlockApplication`). A interface é Material Design 3
+  (toolbar, cards, botões e campos do Material Components, cores dinâmicas
+  do sistema no Android 12+).
+- **Não ativa / cai sozinho:** a tela agora mostra `◌ Ativando…` enquanto o
+  túnel sobe e guarda o último erro de ativação em vermelho (sobrevive ao
+  fechamento do app — copie esse texto se for reportar). Em muitas ROMs
+  (Xiaomi, Samsung…) a causa é a otimização de bateria matando o serviço:
+  use o botão **Bateria: permitir em segundo plano**. Confira também se
+  outra VPN/"sempre ativa" não está configurada nas configurações do Android.
 - **Atualizar o app:** botão **Verificar atualização do app** consulta a
   última release no GitHub; havendo versão nova, baixa o APK para a pasta
   Downloads (notificação do sistema) — tocar nela abre o instalador.
@@ -87,9 +96,9 @@ Não há coleta, analytics nem servidor intermediário.
   um app com anúncios.
 - **Quebrou um site/app:** adicione o domínio à allowlist — não precisa
   reiniciar nada.
-- **O Android mata o bloqueio sozinho:** desative a otimização de bateria
-  ("Não otimizar") para este app nas configurações, senão algumas fabricantes
-  encerram o serviço em segundo plano.
+- **O Android mata o bloqueio sozinho:** use o botão
+  **Bateria: permitir em segundo plano** no app (tira o app da otimização de
+  bateria, que em várias ROMs encerra o serviço).
 - **Sem internet após ativar:** olhe a linha de diagnóstico na tela
   ("Última consulta liberada"): se mostrar `falhou em todos`, a rede não
   está alcançando nenhum upstream (Wi-Fi escolar/corporativo restrito) —
@@ -101,6 +110,7 @@ Não há coleta, analytics nem servidor intermediário.
 
 ```
 br.felipe.hblock
+├── HBlockApplication.java  Aplica o modo de tema salvo antes das telas (Material 3 dia/noite)
 ├── MainActivity.java       Tela única: baixar lista, ligar/desligar, stats, allowlist, tema, atualizar app
 ├── HBlockVpnService.java   VpnService local: túnel /32, loop de pacotes, repasse upstream em paralelo
 ├── BlocklistStore.java     Download/validação/persistência da lista e da allowlist
@@ -110,9 +120,11 @@ br.felipe.hblock
 └── IpPacket.java           Pacotes IP/UDP do túnel, checksums IPv4/IPv6 [puro]
 ```
 
-Sem dependências AndroidX/Terceiros: só o framework do Android (API 21+),
-Java 17. As quatro classes marcadas `[puro]` não importam Android e foram
-testadas na JVM (parser da lista real, respostas DNS, checksums, versões).
+Interface com AndroidX só para o Material Design 3 (`appcompat:1.6.1` +
+`material:1.11.0`, API 21+, Java 17) — o restante continua usando só o
+framework/renderização própria de pacotes. As quatro classes marcadas
+`[puro]` não importam Android (nem AndroidX) e foram testadas na JVM
+(parser da lista real, respostas DNS, checksums, versões).
 
 Dados locais (pasta interna do app):
 

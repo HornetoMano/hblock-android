@@ -3,6 +3,8 @@ package br.felipe.hblock;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import androidx.appcompat.app.AppCompatDelegate;
+
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
@@ -44,8 +46,17 @@ public final class BlocklistStore {
     public static final String KEY_COUNT = "count";
     public static final String KEY_UPDATED_AT = "updated_at";
     public static final String KEY_UPSTREAM = "upstream_dns";
+    public static final String KEY_THEME_MODE = "ui_theme_mode";
+    public static final String KEY_LAST_ERROR = "last_error";
     public static final String DEFAULT_UPSTREAM = "1.1.1.1";
     public static final String FALLBACK_UPSTREAM = "8.8.8.8";
+
+    /** Tema: segue o modo escuro do aparelho. */
+    public static final int THEME_SYSTEM = 0;
+    /** Tema: sempre claro. */
+    public static final int THEME_LIGHT = 1;
+    /** Tema: sempre escuro. */
+    public static final int THEME_DARK = 2;
 
     private static final String DOMAINS_FILE = "hblock_domains.txt";
     private static final String ALLOWLIST_FILE = "allowlist.txt";
@@ -128,6 +139,42 @@ public final class BlocklistStore {
 
     public static void setUpstreamDns(Context ctx, String ip) {
         prefs(ctx).edit().putString(KEY_UPSTREAM, ip.trim()).apply();
+    }
+
+    /** Modo de tema salvo (Sistema/Claro/Escuro). */
+    public static int themeMode(Context ctx) {
+        return prefs(ctx).getInt(KEY_THEME_MODE, THEME_SYSTEM);
+    }
+
+    public static void setThemeMode(Context ctx, int mode) {
+        prefs(ctx).edit().putInt(KEY_THEME_MODE, mode).apply();
+    }
+
+    /** Mapeia o modo salvo para a constante do AppCompatDelegate. */
+    public static int nightModeFor(int themeMode) {
+        switch (themeMode) {
+            case THEME_LIGHT:
+                return AppCompatDelegate.MODE_NIGHT_NO;
+            case THEME_DARK:
+                return AppCompatDelegate.MODE_NIGHT_YES;
+            default:
+                return AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
+        }
+    }
+
+    /**
+     * Último erro de ativação, persistido: se o serviço de VPN cair junto
+     * com o processo, a tela ainda consegue mostrar o que aconteceu em
+     * vez de apenas "não ativa".
+     */
+    public static void saveLastError(Context ctx, String error) {
+        prefs(ctx).edit().putString(KEY_LAST_ERROR, error == null ? "" : error)
+                .apply();
+    }
+
+    public static String savedLastError(Context ctx) {
+        String v = prefs(ctx).getString(KEY_LAST_ERROR, "");
+        return v == null ? "" : v;
     }
 
     // ------------------------------------------------------------------

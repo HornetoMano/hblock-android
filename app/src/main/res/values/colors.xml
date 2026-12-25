@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#0B3D2E</color>
-    <color name="hblock_window_bg">#FFFFFF</color>
-    <color name="hblock_error_text">#B00020</color>
+    <!-- Esquema claro -->
+    <color name="hblock_primary">#0B6B4F</color>
+    <color name="hblock_on_primary">#FFFFFF</color>
+    <color name="hblock_error">#B3261E</color>
+    <color name="hblock_window_bg">#F7FAF8</color>
 </resources>

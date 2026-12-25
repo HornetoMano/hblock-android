@@ -1,6 +1,5 @@
 package br.felipe.hblock;
 
-import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -11,12 +10,18 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
+
+import com.google.android.material.color.DynamicColors;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -36,18 +41,12 @@ import java.util.Locale;
  * Tela única do hBlock Android: baixar/atualizar a lista, ativar/parar o
  * bloqueio (VPN local), ver estatísticas e gerenciar a allowlist.
  *
- * <p>Sem AndroidX: só framework do Android, para o APK ser pequeno e o
- * projeto compilar sem baixar dependências.
+ * <p>Interface Material Design 3 (AppCompat + Material Components),
+ * incluindo cores dinâmicas do sistema (Material You) quando disponíveis.
  */
-public class MainActivity extends Activity {
+public class MainActivity extends AppCompatActivity {
 
     private static final int VPN_REQUEST = 1;
-
-    // Tema: 0 = sistema (segue o modo escuro do aparelho), 1 = claro, 2 = escuro.
-    private static final String KEY_THEME_MODE = "ui_theme_mode";
-    private static final int THEME_SYSTEM = 0;
-    private static final int THEME_LIGHT = 1;
-    private static final int THEME_DARK = 2;
 
     private static final String LATEST_RELEASE_API =
             "https://api.github.com/repos/HornetoMano/hblock-android/releases/latest";
@@ -66,6 +65,7 @@ public class MainActivity extends Activity {
     private Button toggleButton;
     private Button updateButton;
     private Button themeButton;
+    private Button batteryButton;
     private EditText upstreamEdit;
     private EditText allowEdit;
 
@@ -81,8 +81,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        applyThemeMode(getThemeMode());
+        // Material You: cores dinamicas do aparelho (Android 12+), se houver.
+        // O modo claro/escuro ja foi aplicado pelo HBlockApplication.
+        DynamicColors.applyToActivityIfAvailable(this);
         setContentView(R.layout.activity_main);
+
+        // Se um erro de ativacao derrubou o processo na sessao anterior,
+        // recupera o texto salvo para a tela mostrar o que aconteceu.
+        if (HBlockVpnService.lastError.isEmpty()) {
+            HBlockVpnService.lastError =
+                    BlocklistStore.savedLastError(this);
+        }
 
         statusText = findViewById(R.id.statusText);
         versionText = findViewById(R.id.versionText);
@@ -96,6 +105,7 @@ public class MainActivity extends Activity {
         toggleButton = findViewById(R.id.toggleButton);
         updateButton = findViewById(R.id.updateButton);
         themeButton = findViewById(R.id.themeButton);
+        batteryButton = findViewById(R.id.batteryButton);
         upstreamEdit = findViewById(R.id.upstreamEdit);
         allowEdit = findViewById(R.id.allowEdit);
         Button allowButton = findViewById(R.id.allowButton);
@@ -107,6 +117,7 @@ public class MainActivity extends Activity {
         toggleButton.setOnClickListener(v -> toggleVpn());
         updateButton.setOnClickListener(v -> checkForUpdate());
         themeButton.setOnClickListener(v -> cycleThemeMode());
+        batteryButton.setOnClickListener(v -> openBatterySettings());
         allowButton.setOnClickListener(v -> addAllowlist());
         clearAllowButton.setOnClickListener(v -> clearAllowlist());
 
@@ -197,10 +208,22 @@ public class MainActivity extends Activity {
             intent.putExtra(HBlockVpnService.EXTRA_UNDERLYING_DNS,
                     underlying.toArray(new String[0]));
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent);
-        } else {
-            startService(intent);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
+        } catch (Exception e) {
+            // Ex.: restricao de background de alguma ROM. Mostra o motivo
+            // em vez de um "toquei e nada aconteceu".
+            String message = "Não foi possível iniciar o bloqueio: "
+                    + e.getMessage();
+            HBlockVpnService.lastError = message;
+            BlocklistStore.saveLastError(this, message);
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            refreshUi();
+            return;
         }
         Toast.makeText(this, "Ativando o bloqueio hBlock…",
                 Toast.LENGTH_SHORT).show();
@@ -218,36 +241,46 @@ public class MainActivity extends Activity {
     // Tema claro/escuro/sistema
     // ------------------------------------------------------------------
 
-    private int getThemeMode() {
-        return getSharedPreferences(BlocklistStore.PREFS, MODE_PRIVATE)
-                .getInt(KEY_THEME_MODE, THEME_SYSTEM);
-    }
-
-    private void applyThemeMode(int mode) {
-        if (mode == THEME_DARK) {
-            setTheme(R.style.Theme_HBlockAndroidDark);
-        } else if (mode == THEME_LIGHT) {
-            setTheme(R.style.Theme_HBlockAndroidLight);
-        }
-        // THEME_SYSTEM: não chama setTheme — vale o tema do manifesto,
-        // cuja variante values-night segue o modo escuro do aparelho.
-    }
-
     private void cycleThemeMode() {
-        int next = (getThemeMode() + 1) % 3;
-        getSharedPreferences(BlocklistStore.PREFS, MODE_PRIVATE)
-                .edit().putInt(KEY_THEME_MODE, next).apply();
-        recreate();
+        int next = (BlocklistStore.themeMode(this) + 1) % 3;
+        BlocklistStore.setThemeMode(this, next);
+        // O AppCompatDelegate recria a Activity com o novo modo noturno.
+        AppCompatDelegate.setDefaultNightMode(
+                BlocklistStore.nightModeFor(next));
     }
 
     private static String themeModeLabel(int mode) {
         switch (mode) {
-            case THEME_LIGHT:
+            case BlocklistStore.THEME_LIGHT:
                 return "Claro";
-            case THEME_DARK:
+            case BlocklistStore.THEME_DARK:
                 return "Escuro";
             default:
                 return "Sistema";
+        }
+    }
+
+    /**
+     * Abre o diálogo do sistema para tirar o app da otimização de
+     * bateria — em várias ROMs (Xiaomi, Samsung etc.) é isso que mata o
+     * serviço da VPN em segundo plano e o bloqueio "não ativa"/cai sozinho.
+     */
+    private void openBatterySettings() {
+        try {
+            Intent intent = new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(
+                        Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (Exception ignored) {
+                Toast.makeText(this,
+                        "Abra Ajustes → Apps → hBlock Android → Bateria "
+                                + "e escolha 'Sem restrições'.",
+                        Toast.LENGTH_LONG).show();
+            }
         }
     }
 
@@ -467,12 +500,19 @@ public class MainActivity extends Activity {
     private void refreshUi() {
         boolean running = HBlockVpnService.running;
 
+        boolean startingUp = HBlockVpnService.startingUp && !running;
         statusText.setText(running
                 ? "● Bloqueio ativo (VPN local)"
-                : "○ Bloqueio parado");
-        toggleButton.setText(running ? "Parar bloqueio" : "Ativar bloqueio");
+                : startingUp
+                        ? "◌ Ativando… (carregando a lista)"
+                        : "○ Bloqueio parado");
+        toggleButton.setText(running
+                ? "Parar bloqueio"
+                : startingUp ? "Ativando…" : "Ativar bloqueio");
+        toggleButton.setEnabled(!startingUp);
         versionText.setText("Versão " + currentVersionName());
-        themeButton.setText("Tema: " + themeModeLabel(getThemeMode())
+        themeButton.setText("Tema: "
+                + themeModeLabel(BlocklistStore.themeMode(this))
                 + " (toque para mudar)");
 
         int count = BlocklistStore.storedCount(this);
@@ -501,7 +541,7 @@ public class MainActivity extends Activity {
                 ? "Último domínio bloqueado: —"
                 : "Último domínio bloqueado: " + HBlockVpnService.lastBlockedDomain);
 
-        if (running) {
+        if (running || startingUp) {
             diagnosticText.setText("Upstream: "
                     + (HBlockVpnService.upstreamInUse.isEmpty()
                             ? "…" : HBlockVpnService.upstreamInUse)
